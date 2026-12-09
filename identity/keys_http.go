@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"time"
@@ -132,6 +133,22 @@ func (s *Sessions) revokeSubjectKey(w http.ResponseWriter, r *http.Request) {
 
 func (s *Sessions) revokeSubjectKeys(w http.ResponseWriter, r *http.Request) {
 	s.revoke(w, r, r.PathValue("subject"), `WHERE subject=?`, r.PathValue("subject"))
+}
+
+// RevokeKeys ends every live key subject holds and returns how many there were, so an application that
+// learns a person has left can end their keys without an admin's request; a key already revoked or expired
+// is left as it is. Live requests and sockets of the ended keys are cancelled as for the admin route.
+func (s *Sessions) RevokeKeys(ctx context.Context, subject string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return 0, errClosed
+	}
+	count, err := s.revokeKeys(ctx, `WHERE subject=?`, subject)
+	if err == nil && count != 0 {
+		slog.Info("AppKit keys revoked", "subject", subject, "count", count, "by", "application")
+	}
+	return count, err
 }
 
 // revoke ends the keys the clause selects and answers 204 whether or not any
