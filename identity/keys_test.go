@@ -166,6 +166,16 @@ func TestKeys(t *testing.T) {
 	status(t, f.request("DELETE", "/auth/users/alice/keys", bobCookie, map[string]string{"Origin": f.app.URL}, ""), 204)
 	status(t, f.request("GET", "/diagnostics", nil, bearer(second.Secret), ""), 401)
 
+	// The application ends a person's keys itself, counting only the live ones, and a second call finds none.
+	appEnded := f.createKey(alice, valid, 201)
+	if count, err := f.sessions.RevokeKeys(context.Background(), "alice"); err != nil || count != 1 {
+		t.Fatalf("app revoke %d %v", count, err)
+	}
+	status(t, f.request("GET", "/diagnostics", nil, bearer(appEnded.Secret), ""), 401)
+	if count, err := f.sessions.RevokeKeys(context.Background(), "alice"); err != nil || count != 0 {
+		t.Fatalf("second app revoke %d %v", count, err)
+	}
+
 	// Keys persist across restarts as hashes, expire on their own, and are capped.
 	third := f.createKey(alice, valid, 201)
 	f.sessions.Close()
