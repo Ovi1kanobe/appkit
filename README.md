@@ -338,6 +338,8 @@ Rauthy groups are shared by every application, so start each group name with the
 
 Applications keep their own profile of each person, keyed by `Identity.Subject` and refreshed through `SessionConfig.OnSessionRequest`.
 `Identity.SignedInAt` says when a session's sign-in began, at the redirect to Rauthy, so an app can tell a sign-in that began after a change from a session left over from before it; it is the zero time for keys, bearer tokens, and sessions that signed in before AppKit stored the time.
+Treat the zero time as unknown, never as newer: compare with `!actor.SignedInAt().IsZero() && actor.SignedInAt().After(last)`, so a key or an older session never passes when the other time is zero too.
+AppKit and the app must read one synchronized clock, since a clock running ahead during a sign-in leaves that session with a future time.
 
 ## Service calls
 
