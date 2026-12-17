@@ -15,7 +15,7 @@ import (
 // sub, never an email address. For a calling application, Client is true and
 // Subject is its Rauthy client ID. For a person's key, KeyID names the key
 // and the permissions are the key's; it is empty for a session or a Rauthy
-// token. SignedInAt says when a session's sign-in completed.
+// token. SignedInAt says when a session's sign-in began.
 type Identity struct {
 	Subject     string   `json:"subject"`
 	Client      bool     `json:"client,omitempty"`
@@ -28,8 +28,10 @@ type Identity struct {
 	signedInAt  time.Time
 }
 
-// SignedInAt returns when the browser session behind this identity signed in,
-// which a session's fixed lifetime is counted from. It is the zero time for a
+// SignedInAt returns when the sign-in behind this browser session began, at
+// the redirect to Rauthy and to the millisecond: the earliest moment Rauthy
+// can have vouched for its claims. The session's fixed lifetime counts from
+// when sign-in completed, up to five minutes later. It is the zero time for a
 // personal key, a person's or an application's bearer token, and a session
 // that signed in before AppKit recorded the time.
 func (actor Identity) SignedInAt() time.Time {

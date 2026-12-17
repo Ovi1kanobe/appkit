@@ -337,7 +337,7 @@ Permissions say what a role may do; the application's own resource rules decide 
 Rauthy groups are shared by every application, so start each group name with the application name (`notes-admins`, `billing-admins`).
 
 Applications keep their own profile of each person, keyed by `Identity.Subject` and refreshed through `SessionConfig.OnSessionRequest`.
-`Identity.SignedInAt` says when a session's sign-in completed, so an app can tell a sign-in that began after a change from a session left over from before it; it is the zero time for keys, bearer tokens, and sessions that signed in before AppKit stored the time.
+`Identity.SignedInAt` says when a session's sign-in began, at the redirect to Rauthy, so an app can tell a sign-in that began after a change from a session left over from before it; it is the zero time for keys, bearer tokens, and sessions that signed in before AppKit stored the time.
 
 ## Service calls
 

@@ -274,8 +274,9 @@ func (s *Sessions) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw := randomSecret()
-	signedInAt := time.Now()
-	record := sessionRecord{Identity: Identity{Subject: id.Subject, Email: claims.Email, Groups: claims.Groups, signedInAt: signedInAt}, hash: cookieHash(raw), sid: claims.SID, expires: signedInAt.Add(s.config.Lifetime)}
+	// The sign-in time is when the login flow began, the earliest moment Rauthy can have vouched for these claims,
+	// so a sign-in that began before a change never reads as after it; the lifetime counts from now.
+	record := sessionRecord{Identity: Identity{Subject: id.Subject, Email: claims.Email, Groups: claims.Groups, signedInAt: flow.started}, hash: cookieHash(raw), sid: claims.SID, expires: time.Now().Add(s.config.Lifetime)}
 	data, _ := json.Marshal(record.Identity)
 	s.mu.Lock()
 	defer s.mu.Unlock()

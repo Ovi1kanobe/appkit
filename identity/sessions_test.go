@@ -280,8 +280,8 @@ func TestSessionPersistenceAndIsolation(t *testing.T) {
 	if d := time.Until(time.UnixMilli(who.Deadline)); d < 8*time.Hour-time.Minute || d > 8*time.Hour {
 		t.Fatalf("default lifetime %v", d)
 	}
-	// The session reports its sign-in, which its lifetime counts from; the restart below keeps it.
-	if who.SignedIn.Before(loginStarted.Truncate(time.Millisecond)) || who.SignedIn.After(time.Now()) || who.SignedIn.Add(8*time.Hour).UnixMilli() != who.Deadline {
+	// The session reports when its sign-in began, no later than its lifetime's start; the restart below keeps it.
+	if who.SignedIn.Before(loginStarted.Truncate(time.Millisecond)) || who.SignedIn.After(time.Now()) || who.SignedIn.Add(8*time.Hour).UnixMilli() > who.Deadline {
 		t.Fatalf("sign-in time %v", who.SignedIn)
 	}
 	// Check a different process, not merely a second connection in this process.
