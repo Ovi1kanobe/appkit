@@ -90,9 +90,10 @@ func TestKeys(t *testing.T) {
 	var who struct {
 		Subject     string
 		Permissions []string
+		SignedIn    time.Time `json:"signed_in"`
 	}
 	json.Unmarshal([]byte(status(t, f.request("GET", "/protected", nil, bearer(made.Secret), ""), 200)), &who)
-	if who.Subject != "alice" || strings.Join(who.Permissions, ",") != "diagnostics.read" {
+	if who.Subject != "alice" || strings.Join(who.Permissions, ",") != "diagnostics.read" || !who.SignedIn.IsZero() {
 		t.Fatalf("key identity %+v", who)
 	}
 	f.sessions.Close()

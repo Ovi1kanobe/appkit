@@ -181,11 +181,13 @@ func NewSessions(ctx context.Context, config SessionConfig) (*Sessions, error) {
 
 // sessionSchemaVersion is the session database schema this AppKit writes. A
 // schema change raises it: a new table is added to the startup list above, and
-// a change to an existing table is a step in migrate. Version 2 added keys.
-const sessionSchemaVersion = 2
+// a change to an existing table is a step in migrate. Version 2 added keys;
+// version 3 added each session's sign-in time.
+const sessionSchemaVersion = 3
 
-// migrate records the schema version, and refuses a database written by a newer
-// AppKit instead of misreading it.
+// migrate brings an older schema forward and records the version in one
+// transaction, so an interrupted upgrade is retried whole at the next start,
+// and refuses a database written by a newer AppKit instead of misreading it.
 func (s *Sessions) migrate(ctx context.Context) error {
 	var version int
 	if err := s.conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
@@ -194,10 +196,27 @@ func (s *Sessions) migrate(ctx context.Context) error {
 	if version > sessionSchemaVersion {
 		return fmt.Errorf("identity: session database version %d is newer than this AppKit supports (%d)", version, sessionSchemaVersion)
 	}
-	if version < sessionSchemaVersion {
-		if _, err := s.conn.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", sessionSchemaVersion)); err != nil {
-			return errors.New("identity: cannot record session database version")
+	if version == sessionSchemaVersion {
+		return nil
+	}
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return errors.New("identity: cannot upgrade session database")
+	}
+	defer tx.Rollback()
+	if version < 3 {
+		// Sessions from before the upgrade keep a NULL sign-in time and report
+		// none: the lifetime they were given may differ from today's, so
+		// expires minus Lifetime could claim a later sign-in than the real one.
+		if _, err = tx.ExecContext(ctx, `ALTER TABLE appkit_sessions ADD COLUMN signed_in INTEGER`); err != nil {
+			return errors.New("identity: cannot upgrade session database")
 		}
+	}
+	if _, err = tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", sessionSchemaVersion)); err != nil {
+		return errors.New("identity: cannot record session database version")
+	}
+	if err = tx.Commit(); err != nil {
+		return errors.New("identity: cannot record session database version")
 	}
 	return nil
 }
@@ -242,7 +261,8 @@ func (s *Sessions) readSession(ctx context.Context, raw string) (sessionRecord, 
 	record.hash = cookieHash(raw)
 	var data string
 	var expires int64
-	err := s.conn.QueryRowContext(ctx, `SELECT subject, sid, identity, expires FROM appkit_sessions WHERE hash=?`, record.hash).Scan(&record.Subject, &record.sid, &data, &expires)
+	var signedIn sql.NullInt64 // NULL for a session that signed in before version 3.
+	err := s.conn.QueryRowContext(ctx, `SELECT subject, sid, identity, expires, signed_in FROM appkit_sessions WHERE hash=?`, record.hash).Scan(&record.Subject, &record.sid, &data, &expires, &signedIn)
 	if err != nil {
 		return record, err
 	}
@@ -250,6 +270,9 @@ func (s *Sessions) readSession(ctx context.Context, raw string) (sessionRecord, 
 		return record, errors.New("identity: invalid session data")
 	}
 	record.expires = time.UnixMilli(expires)
+	if signedIn.Valid {
+		record.signedInAt = time.UnixMilli(signedIn.Int64)
+	}
 	return record, nil
 }
 
