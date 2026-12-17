@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -109,7 +110,7 @@ func (f *sessionFixture) open() {
 	who := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a, _ := identity.FromContext(r.Context())
 		deadline, _ := r.Context().Deadline()
-		json.NewEncoder(w).Encode(map[string]any{"subject": a.Subject, "deadline": deadline.UnixMilli(), "permissions": a.Permissions, "can": a.Can("diagnostics.read")})
+		json.NewEncoder(w).Encode(map[string]any{"subject": a.Subject, "deadline": deadline.UnixMilli(), "permissions": a.Permissions, "can": a.Can("diagnostics.read"), "signed_in": a.SignedInAt()})
 	})
 	router.Private("GET /protected", "diagnostics.read", who)
 	router.Private("POST /protected", "diagnostics.read", who)
@@ -264,16 +265,24 @@ func mustClose(t *testing.T, c *websocket.Conn) {
 
 func TestSessionPersistenceAndIsolation(t *testing.T) {
 	f := newSessionFixture(t, 0, "")
+	loginStarted := time.Now()
 	cookie, a := f.login("sid-one")
 	before := status(t, f.request("GET", "/protected", cookie, nil, ""), 200)
 	body := status(t, f.request("GET", "/auth/session", cookie, nil, ""), 200)
 	if !strings.Contains(body, "diagnostics.read") || strings.Contains(body, a.id) || strings.Contains(body, cookie.Value) {
 		t.Fatal("session endpoint permissions or token exposure")
 	}
-	var who struct{ Deadline int64 }
+	var who struct {
+		Deadline int64
+		SignedIn time.Time `json:"signed_in"`
+	}
 	json.Unmarshal([]byte(before), &who)
 	if d := time.Until(time.UnixMilli(who.Deadline)); d < 8*time.Hour-time.Minute || d > 8*time.Hour {
 		t.Fatalf("default lifetime %v", d)
+	}
+	// The session reports its sign-in, which its lifetime counts from; the restart below keeps it.
+	if who.SignedIn.Before(loginStarted.Truncate(time.Millisecond)) || who.SignedIn.After(time.Now()) || who.SignedIn.Add(8*time.Hour).UnixMilli() != who.Deadline {
+		t.Fatalf("sign-in time %v", who.SignedIn)
 	}
 	// Check a different process, not merely a second connection in this process.
 	cmd := exec.Command(os.Args[0], "-test.run=^TestSessionSecondProcess$")
@@ -301,6 +310,35 @@ func TestSessionPersistenceAndIsolation(t *testing.T) {
 	// Sign-out ends the app session before it returns.
 	status(t, f.request("POST", "/auth/logout", cookie, map[string]string{"Origin": f.app.URL}, ""), 303)
 	status(t, f.request("GET", "/protected", cookie, nil, ""), 401)
+}
+
+// TestSessionSignInUpgrade checks a version 2 database, from before sign-in
+// times were stored, keeps its sessions through the upgrade, which reports no
+// sign-in time for them and runs once.
+func TestSessionSignInUpgrade(t *testing.T) {
+	f := newSessionFixture(t, 0, "")
+	cookie, _ := f.login("before-upgrade")
+	f.sessions.Close()
+	db, err := sql.Open("sqlite", f.config.DatabasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("ALTER TABLE appkit_sessions DROP COLUMN signed_in; PRAGMA user_version=2"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	for range 2 {
+		f.open()
+		var who struct {
+			SignedIn time.Time `json:"signed_in"`
+		}
+		json.Unmarshal([]byte(status(t, f.request("GET", "/protected", cookie, nil, ""), 200)), &who)
+		if !who.SignedIn.IsZero() {
+			t.Fatalf("upgraded session reports sign-in %v", who.SignedIn)
+		}
+		f.sessions.Close()
+	}
+	f.open()
 }
 func TestSessionSecondProcess(t *testing.T) {
 	if os.Getenv("APPKIT_LOCK_TEST") != "1" {
@@ -464,6 +502,7 @@ func TestSessionPermissions(t *testing.T) {
 	var who struct {
 		Permissions []string
 		Can         bool
+		SignedIn    time.Time `json:"signed_in"`
 	}
 	json.Unmarshal([]byte(status(t, f.request("GET", "/protected", cookie, nil, ""), 200)), &who)
 	if !who.Can || strings.Join(who.Permissions, ",") != "diagnostics.read" {
@@ -477,8 +516,9 @@ func TestSessionPermissions(t *testing.T) {
 		token, _ := signed.CompactSerialize()
 		return token
 	}
+	who.SignedIn = time.Now()
 	json.Unmarshal([]byte(status(t, f.request("GET", "/bearer", nil, map[string]string{"Authorization": "Bearer " + bearer([]string{"observers"})}, ""), 200)), &who)
-	if !who.Can || strings.Join(who.Permissions, ",") != "diagnostics.read" {
+	if !who.Can || strings.Join(who.Permissions, ",") != "diagnostics.read" || !who.SignedIn.IsZero() {
 		t.Fatalf("bearer permissions %v", who)
 	}
 	// An unknown group grants nothing, so the route's permission refuses it.

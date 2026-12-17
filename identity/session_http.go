@@ -274,7 +274,8 @@ func (s *Sessions) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw := randomSecret()
-	record := sessionRecord{Identity: Identity{Subject: id.Subject, Email: claims.Email, Groups: claims.Groups}, hash: cookieHash(raw), sid: claims.SID, expires: time.Now().Add(s.config.Lifetime)}
+	signedInAt := time.Now()
+	record := sessionRecord{Identity: Identity{Subject: id.Subject, Email: claims.Email, Groups: claims.Groups, signedInAt: signedInAt}, hash: cookieHash(raw), sid: claims.SID, expires: signedInAt.Add(s.config.Lifetime)}
 	data, _ := json.Marshal(record.Identity)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -308,7 +309,7 @@ func (s *Sessions) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "sign-in was ended by Rauthy; please sign in again", 401)
 		return
 	}
-	_, err = s.conn.ExecContext(ctx, `INSERT INTO appkit_sessions(hash,subject,sid,identity,expires) VALUES(?,?,?,?,?)`, record.hash, record.Subject, record.sid, string(data), record.expires.UnixMilli())
+	_, err = s.conn.ExecContext(ctx, `INSERT INTO appkit_sessions(hash,subject,sid,identity,expires,signed_in) VALUES(?,?,?,?,?,?)`, record.hash, record.Subject, record.sid, string(data), record.expires.UnixMilli(), record.signedInAt.UnixMilli())
 	if err != nil {
 		http.Error(w, "sessions unavailable", 503)
 		return
